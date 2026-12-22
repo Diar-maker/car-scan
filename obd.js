@@ -4,9 +4,10 @@ const hex=s=>s.match(/../g).map(x=>parseInt(x,16));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const ERR=/NO DATA|UNABLE TO CONNECT|ERROR|STOPPED|BUFFER FULL|LV RESET|LP ALERT|ACT ALERT|^\?$/;
 
-// SAFETY: the only commands this app can ever send. Adapter settings (AT...), and
-// OBD2 modes 01, 02, 03 and 07, which only read. Mode 04 (erase) and every
-// write, test or programming mode are blocked.
+// SAFETY: the only commands send() accepts. Adapter settings (AT...), and
+// OBD2 modes 01, 02, 03 and 07, which only read. Every write, test or
+// programming mode is blocked. Erasing codes (mode 04) has one separate door:
+// Car.erase(), which refuses unless the car confirms that the engine is off.
 const SAFE=/^(AT(Z|I|E0|L0|S1|H[01]|AT1|SP[0-9]|DPN|RV)|01[0-9A-F]{2}|02[0-9A-F]{2}00|03|07)$/;
 
 // CAN cars: several computers can answer at once, so replies are sorted by sender.
@@ -64,13 +65,14 @@ const pct=a=>(a-128)*100/128;
 const PID={
   temp:['05',1,a=>a-40],
   st1:['06',1,pct],lt1:['07',1,pct],st2:['08',1,pct],lt2:['09',1,pct],
-  map:['0B',1,a=>a],rpm:['0C',2,(a,b)=>(a*256+b)/4],speed:['0D',1,a=>a],maf:['10',2,(a,b)=>(a*256+b)/100]
+  map:['0B',1,a=>a],rpm:['0C',2,(a,b)=>(a*256+b)/4],speed:['0D',1,a=>a],maf:['10',2,(a,b)=>(a*256+b)/100],since:['31',2,(a,b)=>a*256+b],lit:['21',2,(a,b)=>a*256+b]
 };
 
 class Car{
   constructor(link){this.link=link;this.buf='';this.queue=Promise.resolve();this.pids=new Set();link.onData=t=>{this.buf+=t;if(this.buf.includes('>')&&this.done)this.done()}}
   // One command at a time: the adapter gets confused by overlapping ones.
-  send(cmd,ms=4000){if(!SAFE.test(cmd))return Promise.reject(Error('blocked'));const p=this.queue.then(()=>this._send(cmd,ms));this.queue=p.catch(()=>{});return p}
+  send(cmd,ms=4000){if(!SAFE.test(cmd))return Promise.reject(Error('blocked'));return this._line(cmd,ms)}
+  _line(cmd,ms){const p=this.queue.then(()=>this._send(cmd,ms));this.queue=p.catch(()=>{});return p}
   async _send(cmd,ms){
     try{return await this._raw(cmd,ms)}
     catch(e){ // a late answer must not be mistaken for the next command's answer
@@ -126,14 +128,22 @@ class Car{
     const s=this.read(await this.send('0101')).messages.filter(m=>m[0]===0x41&&m[1]===1);
     if(!s.length)throw Error('car');
     const light=s.some(m=>m[2]&128),count=s.reduce((n,m)=>n+(m[2]&127),0);
+    // Self-tests the car has not finished yet. Several open ones mean the memory was wiped recently.
+    const bits=n=>[...Array(8).keys()].filter(i=>n>>i&1).length;
+    const notReady=Math.max(...s.map(m=>m.length<6?0:bits((m[3]&7)&(m[3]>>4&7))+bits(m[4]&m[5])));
     step('Reading saved faults');const a=await this.codes('03');
     step('Reading early warnings');const b=await this.codes('07');
     step('Checking temperature and battery');
-    const temp=await this.get('temp'),rpm=await this.get('rpm'),volts=await this.volts();
+    const temp=await this.get('temp'),rpm=await this.get('rpm'),volts=await this.volts(),since=await this.get('since'),lit=await this.get('lit');
     let frame=null;
     if(a.list.length){step('Reading the moment it went wrong');try{frame=await this.frame()}catch(e){}}
     return{light,codes:a.list,pending:b.list.filter(c=>!a.list.includes(c)),pendingKnown:b.ok,
-      incomplete:!a.ok||(count>0&&!a.list.length),temp,rpm,volts,frame};
+      incomplete:!a.ok||(count>0&&!a.list.length),temp,rpm,volts,frame,notReady,since,lit,erased:notReady>=3||(since!=null&&since<80)};
+  }
+  // The only thing in this app that changes anything: the standard "erase fault codes" request.
+  async erase(){
+    if(await this.get('rpm')!==0)throw Error('running');
+    return this.read(await this._line('04',10000)).messages.some(m=>m[0]===0x44);
   }
   async frame(){
     const g=async p=>{const m=this.read(await this.send('02'+p+'00')).messages.find(m=>m[0]===0x42&&m[1]===parseInt(p,16));return m?m.slice(3):null};
@@ -189,10 +199,10 @@ function pretend(o={}){
   const h=n=>Math.max(0,Math.min(255,Math.round(n))).toString(16).toUpperCase().padStart(2,'0'),j=n=>(Math.random()-.5)*n;
   const list=(r,c)=>{const a=c.slice();while(a.length%3||!a.length)a.push('0000');const out=[];for(let i=0;i<a.length;i+=3)out.push(r+' '+a.slice(i,i+3).map(x=>x.slice(0,2)+' '+x.slice(2)).join(' '));return out.join('\r')};
   const val=p=>{const rpm=s.running?(s.fuel==='lpg'?690+j(170):720+j(30)):0,t=s.trims[s.fuel];
-    return{'00':'BE 3F B8 10','01':h((s.codes.length?128:0)+s.codes.length)+' 07 65 00','03':'02 02','04':h(70),'05':h(s.temp??129),'06':h(128+(j(3))*1.28),'07':h(128+t[0]*1.28),'08':h(128+j(3)*1.28),'09':h(128+t[1]*1.28),'0B':h(s.running?36+j(4):99),'0C':h(Math.floor(rpm*4/256))+' '+h(Math.floor(rpm*4)%256),'0D':'00'}[p]};
+    return{'00':'BE 3F B8 10','01':h((s.codes.length?128:0)+s.codes.length)+(s.wiped?' 07 65 65':' 07 65 00'),'03':'02 02','04':h(70),'05':h(s.temp??129),'06':h(128+(j(3))*1.28),'07':h(128+t[0]*1.28),'08':h(128+j(3)*1.28),'09':h(128+t[1]*1.28),'0B':h(s.running?36+j(4):99),'0C':h(Math.floor(rpm*4/256))+' '+h(Math.floor(rpm*4)%256),'0D':'00'}[p]};
   const reply=c=>{
     if(c==='ATZ')return'ELM327 v1.5';if(c==='ATI')return'ELM327 v1.5';if(c==='ATDPN')return'A2';if(c==='ATRV')return s.running?'14.1V':'12.4V';if(c.startsWith('AT'))return'OK';
-    if(c==='03')return list('43',s.codes);if(c==='07')return list('47',s.pending);
+    if(c==='04'){if(s.running)return'7F 04 22';s.codes=[];s.pending=[];s.wiped=true;return'44'}if(c==='03')return list('43',s.codes);if(c==='07')return list('47',s.pending);
     const p=c.slice(2,4);
     if(c.startsWith('02')){if(!s.codes.length)return'NO DATA';const v={'02':s.codes[0].slice(0,2)+' '+s.codes[0].slice(2),'05':h(118),'0C':'1C E8','0D':h(42)}[p];return v?`42 ${p} 00 ${v}`:'NO DATA'}
     const v=val(p);return v?(c==='0100'?'SEARCHING...\r':'')+`41 ${p} ${v}`:'NO DATA';

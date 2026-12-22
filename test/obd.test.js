@@ -31,3 +31,13 @@ t('advice follows the fuel type',()=>{a.ok(!JSON.stringify(Object.keys(K.all).ma
 t('fuel comparison',()=>{const f=(p,l)=>O.compare({b1:p,b2:p},{b1:l,b2:l}).who;
   a.equal(f(3,18),'lpg');a.equal(f(15,16),'both');a.equal(f(-15,-12),'both');a.equal(f(14,2),'petrol');a.equal(f(2,-3),'none');a.equal(f(12,-12),'both')});
 t('every code is complete; unknown codes are admitted',()=>{for(const[k,v]of Object.entries(K.all)){a.match(k,/^P[0-9A-F]{4}$/);a.ok(v.title&&v.means&&v.checks.length>=2,k)}a.equal(K.explain('P1684').known,false);console.log(Object.keys(K.all).length,'codes')});
+const I=require('../inspect.js');
+t('erase: refused while running or when engine speed is unknown, works when off',async()=>{const log=[];const[c,l]=await car({log});
+  await a.rejects(c.erase(),/running/);c.pids.delete(12);await a.rejects(c.erase(),/running/);c.pids.add(12);a.ok(!log.includes('04'));
+  l.state.running=false;a.equal(await c.erase(),true);const r=await c.scan();a.deepEqual(r.codes,[]);a.equal(r.erased,true)});
+t('a normal car is not called recently wiped',async()=>{const[c]=await car();const r=await c.scan();a.equal(r.erased,false);a.equal(r.notReady,0)});
+t('condition verdict',()=>{const s={model:'pacifica',fuel:'lpg'},ok=Object.fromEntries(I.items(s).map(i=>[i.id,'ok'])),clean={codes:[],pending:[]};
+  const v=(m,sc=clean)=>I.verdict(s,{...ok,...m},sc);
+  a.equal(v({}).level,0);a.equal(I.verdict(s,{},clean).level,1);a.equal(v({},null).level,1);a.equal(v({rust:'bad'}).level,3);a.match(v({brakes:'bad',rust:'bad'}).title,/safe/);
+  a.equal(v({},{...clean,erased:true}).level,2);a.equal(v({},{codes:['P0300'],pending:[]}).level,2);
+  a.ok(!I.items({model:'other',fuel:'petrol'}).some(i=>/LPG|Pacifica/.test(i.t+i.how+i.bad)))});
