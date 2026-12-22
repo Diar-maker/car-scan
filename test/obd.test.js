@@ -1,0 +1,33 @@
+const t=require('node:test'),a=require('node:assert'),O=require('../obd.js'),K=require('../codes.js');
+const car=async o=>{const l=O.pretend({delay:0,...o}),c=new O.Car(l);await c.start();return[c,l]};
+t('J1850 codes, two lines, padding ignored',()=>a.deepEqual(O.dtcs(O.parse('43 03 00 01 71 01 74\r43 C1 00 00 00 00 00\r').messages,0x43),['P0300','P0171','P0174','U0100']));
+t('CAN single and multi-line codes',()=>{
+  a.deepEqual(O.dtcs(O.parse('43 01 03 00').messages,0x43),['P0300']);
+  a.deepEqual(O.dtcs(O.parse('00A\r0: 43 04 03 00 01 71\r1: 01 74 04 20 00 00 00').messages,0x43),['P0300','P0171','P0174','P0420']);
+});
+t('full scan',async()=>{const[c]=await car(),r=await c.scan();
+  a.deepEqual(r.codes,['P0300','P0171']);a.deepEqual(r.pending,['P0302']);a.equal(r.light,true);a.equal(r.incomplete,false);
+  a.deepEqual(r.frame,{code:'P0300',temp:78,rpm:1850,speed:42});a.equal(r.temp,89);a.equal(r.volts,14.1)});
+t('no codes',async()=>{const[c]=await car({codes:[],pending:[]}),r=await c.scan();a.deepEqual(r.codes,[]);a.equal(r.incomplete,false)});
+t('light on but codes unreadable is never called clear',async()=>{const[c]=await car({override:x=>x==='03'?'NO DATA':undefined});a.equal((await c.scan()).incomplete,true)});
+t('bus error is never called clear',async()=>{const[c]=await car({codes:[],override:x=>x==='03'?'BUS ERROR':undefined});a.equal((await c.scan()).incomplete,true)});
+t('falls back to J1850 VPW',async()=>{let vpw=false;const log=[];await car({log,override:x=>{if(x==='ATSP2')vpw=true;if(x==='0100'&&!vpw)return'UNABLE TO CONNECT'}});a.ok(log.includes('ATSP2'))});
+t('silent car gives a car error',()=>a.rejects(car({override:x=>x==='0100'?'UNABLE TO CONNECT':undefined}),/car/));
+t('timeout does not poison the next answer',async()=>{const[c,l]=await car();l.state.override=x=>x==='010C'?false:undefined;
+  await a.rejects(c.send('010C',50),/timeout/);l.state.override=null;a.equal(await c.get('temp'),89)});
+t('commands never overlap',async()=>{const[c]=await car();const[x,y]=await Promise.all([c.get('temp'),c.volts()]);a.equal(x,89);a.equal(y,14.1)});
+t('READ-ONLY: erase, write and test commands are blocked before reaching the adapter',async()=>{const log=[];const[c]=await car({log});log.length=0;
+  for(const x of['04','14FFFFFF','2EF19000','3101FF00','1003','2701','3E00','08010000','0401','ATPP00SV01','ATSH7E0','03\r04','010C\r04'])await a.rejects(c.send(x),/blocked/);a.deepEqual(log,[]);a.equal(c.clear,undefined)});
+t('a whole session sends only read commands',async()=>{const log=[];const[c]=await car({log});await c.scan();await c.closedLoop();for(const k of['rpm','temp','st1','lt1','st2','lt2','map','maf','speed'])await c.get(k);
+  for(const x of log)a.match(x,/^(AT|01|02|03$|07$)/)});
+t('CAN: two computers answering at the same time are not mixed up',()=>{
+  const r=O.parseCan('7E8 10 0A 43 04 03 00 01 71\r7E9 10 08 43 03 07 00 07 30\r7E8 21 01 74 04 20 00 00 00\r7E9 21 07 40 00 00 00 00 00\r');
+  a.equal(r.error,null);a.deepEqual(O.dtcs(r.messages,0x43),['P0300','P0171','P0174','P0420','P0700','P0730','P0740']);
+  a.deepEqual(O.dtcs(O.parseCan('18 DA F1 10 04 43 01 03 00',true).messages,0x43),['P0300']);
+  a.equal(O.parseCan('7E8 10 0A 43 04 03 00 01 71').error,'INCOMPLETE')});
+t('CAN car, full connection',async()=>{let H=false;const R={ATDPN:'A6','0101':'7E8 06 41 01 81 07 65 00','03':'7E8 04 43 01 04 20','07':'7E8 02 47 00','0105':'7E8 03 41 05 7B','010C':'7E8 04 41 0C 0B B8'};
+  const[c]=await car({override:x=>{if(x==='ATH1')H=true;if(x==='0100')return H?'7E8 06 41 00 BE 3F B8 10':'41 00 BE 3F B8 10';return R[x]}});const r=await c.scan();a.deepEqual(r.codes,['P0420']);a.equal(r.temp,83);a.equal(r.rpm,750)});
+t('advice follows the fuel type',()=>{a.ok(!JSON.stringify(Object.keys(K.all).map(c=>K.explain(c,'petrol'))).includes('LPG'));a.ok(K.explain('P0171','lpg').lpg);a.ok(!/spark|coil/i.test(JSON.stringify([K.explain('P0301','diesel').checks,K.advice(['P0301'],'diesel')])))});
+t('fuel comparison',()=>{const f=(p,l)=>O.compare({b1:p,b2:p},{b1:l,b2:l}).who;
+  a.equal(f(3,18),'lpg');a.equal(f(15,16),'both');a.equal(f(-15,-12),'both');a.equal(f(14,2),'petrol');a.equal(f(2,-3),'none');a.equal(f(12,-12),'both')});
+t('every code is complete; unknown codes are admitted',()=>{for(const[k,v]of Object.entries(K.all)){a.match(k,/^P[0-9A-F]{4}$/);a.ok(v.title&&v.means&&v.checks.length>=2,k)}a.equal(K.explain('P1684').known,false);console.log(Object.keys(K.all).length,'codes')});

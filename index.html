@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<!-- PRIVACY: the browser itself blocks this page from sending anything to any server. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Car check</title>
+<meta name="claude:search" content="A read-only car diagnostic tool (OBD2 scanner, code reader). It connects to an ELM327 Bluetooth LE adapter, reads fault codes, explains them in plain words, shows live engine readings and compares petrol with LPG. Has a demo with a pretend car. Big coloured status screen with a car drawing and large buttons.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#14181c,#f3f5f6);--soft:light-dark(#f0f1f2,#1d2329);--line:light-dark(#d3d7da,#38414a);--mute:light-dark(#505a62,#b0bac2);--blue:#1557d6;--link:light-dark(#1557d6,#8db4ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,-apple-system,sans-serif;overflow-x:clip}
+main{max-width:720px;margin:auto;padding-bottom:110px}
+h1,h2,h3,p,ol{margin:0}h1{font-size:34px;line-height:1.08;font-weight:700}h2{font-size:24px;line-height:1.2}h3{font-size:19px;line-height:1.3}
+.top{background:var(--f,#1557d6);color:var(--t,#fff);padding:22px 20px 0;overflow:hidden}
+.top p{margin-top:8px;max-width:34em}.top svg{display:block;width:100%;max-width:440px;margin:6px auto 0}
+.red{--f:#b3201b}.amber{--f:#ffc22e;--t:#1c1600}.good{--f:#11713f}
+.pad{padding:22px 20px;display:grid;gap:18px}
+button,input,select{font:inherit;color:inherit}
+button{min-height:48px;border-radius:12px;border:2px solid var(--line);background:var(--bg);padding:10px 16px;font-weight:600;cursor:pointer}
+button.big{background:var(--blue);border-color:var(--blue);color:#fff;font-size:21px;min-height:66px;width:100%}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--link);outline-offset:2px}
+.steps{padding:0;list-style:none;display:grid;gap:14px;counter-reset:s}
+.steps li{counter-increment:s;padding-left:46px;position:relative;min-height:32px}
+.steps li::before{content:counter(s);position:absolute;left:0;top:-2px;width:32px;height:32px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-weight:700}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.box{background:var(--soft);border-radius:14px;padding:16px;display:grid;gap:8px}
+label{display:grid;gap:4px;font-weight:600}
+input,select{width:100%;min-height:48px;border:2px solid var(--line);border-radius:10px;background:var(--bg);padding:8px 12px;font-size:17px}
+.mute{color:var(--mute);font-size:15px}
+.safe{display:flex;gap:10px;align-items:center;font-weight:600}.safe svg{width:26px;flex:none}
+details{border-top:2px solid var(--line)}details:last-of-type{border-bottom:2px solid var(--line)}
+summary{list-style:none;cursor:pointer;padding:16px 34px 16px 0;position:relative;display:grid;gap:6px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";position:absolute;right:6px;top:26px;width:10px;height:10px;border:solid currentColor;border-width:0 3px 3px 0;transform:rotate(45deg)}
+details[open] summary::after{transform:rotate(225deg)}
+.in{padding-bottom:20px;display:grid;gap:12px}
+.tag{justify-self:start;border-radius:6px;padding:2px 9px;font-size:15px;font-weight:700;background:var(--f);color:var(--t,#fff)}
+.t3{--f:#b3201b}.t2{--f:#ffc22e;--t:#1c1600}.t1{--f:#56616a}.t0{--f:#11713f}
+.live{display:grid;gap:0}.live div{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:14px 0;border-bottom:2px solid var(--line);align-items:center}
+.live b{font-size:30px;font-variant-numeric:tabular-nums;line-height:1.1}.live .tag{justify-self:end}
+.bar{height:14px;border-radius:7px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--blue)}
+.cmp{display:grid;grid-template-columns:64px 1fr 62px;gap:10px;align-items:center;font-weight:600}
+nav{position:fixed;inset:auto 0 0;background:var(--bg);border-top:2px solid var(--line);display:flex;justify-content:center;padding-bottom:6px}
+nav button{flex:1;max-width:180px;border:0;border-radius:0;padding:12px 4px;font-size:16px;border-top:4px solid transparent;background:none}
+nav [aria-current=page]{border-color:var(--blue);color:var(--link)}
+#demo{background:#ffc22e;color:#1c1600;padding:8px 20px;font-weight:600;text-align:center}
+[hidden]{display:none!important}
+</style></head><body>
+<div id="demo" hidden>Demo with a pretend car. These readings are made up.</div>
+<main id="view"></main>
+<nav id="nav" aria-label="Screens"></nav>
+<script src="obd.js"></script><script src="codes.js"></script>
+<script>{
+const $=q=>document.querySelector(q),view=$('#view'),wait=ms=>new Promise(r=>setTimeout(r,ms));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem('carcheck-'+k))??d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem('carcheck-'+k,JSON.stringify(v))}catch(e){}};
+let set={name:'',fuel:'petrol',...load('set',{})},hist=load('hist',[]);
+let tab='check',car=null,link=null,demo=false,busy='',msg='',scan=null,fuel={},run=0;
+const fuels={petrol:'Petrol',lpg:'Petrol + LPG',diesel:'Diesel'};
+const carArt=`<svg viewBox="0 0 440 150" aria-hidden="true"><path d="M0 132h440v18H0z" fill="#0003"/><path d="M34 122c-10-2-13-12-11-28 2-14 14-19 40-23l52-8c25-23 48-37 82-39 52-3 102-1 134 6 26 6 42 22 54 40l18 6c12 5 15 22 12 38-1 6-6 8-14 8z" fill="#fff"/><path d="M23 100h391l-1 14c-1 6-6 8-14 8H34c-9-2-12-10-11-22z" fill="#cfd8e6"/><path d="M136 63c18-16 36-27 62-29h22v31zM232 34h54v33l-54-2zM298 35c34 2 52 12 66 33l-66-1z" fill="#1d2b44"/><path d="M226 66v50M292 68v48" stroke="#9fb0c9" stroke-width="2"/><path d="M240 78h16M306 79h16" stroke="#7f91ad" stroke-width="4" stroke-linecap="round"/><path d="M26 86c8-6 20-8 30-7l-6 12H25z" fill="#ffd35c"/><path d="M399 80l12 3c3 5 4 9 4 13h-14z" fill="#e2483d"/>${[96,344].map(x=>`<circle cx="${x}" cy="118" r="29" fill="#14181c"/><circle cx="${x}" cy="118" r="17" fill="#c3ccd6"/><circle cx="${x}" cy="118" r="5" fill="#14181c"/>`).join('')}</svg>`;
+const shield=`<p class="safe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 2l8 3v7c0 5-4 8-8 10-4-2-8-5-8-10V5z"/><path d="M8 12l3 3 5-6"/></svg>Read only. This app cannot erase or change anything in your car.</p><p class="mute">Private: your checks stay on this phone. They are never sent to a website or shown to anyone else.</p>`;
+const top=(cls,h,p,art='')=>`<section class="top ${cls}"><h1>${h}</h1><p aria-live="polite">${p}</p>${art||'<br>'}</section>`;
+const tag=(n,t)=>`<span class="tag t${n}">${t}</span>`,levels=['','Can wait','Fix soon','Fix first'];
+const list=a=>`<ol class="steps">${a.map(x=>`<li>${esc(x)}</li>`).join('')}</ol>`;
+const when=t=>new Date(t).toLocaleString([],{dateStyle:'medium',timeStyle:'short'});
+
+function draw(){
+  $('#demo').hidden=!demo;
+  const tabs={check:'Check',live:'Live',...(set.fuel==='lpg'?{fuel:'Fuel test'}:{}),history:'History'};
+  if(!tabs[tab])tab='check';
+  $('#nav').innerHTML=Object.entries(tabs).map(([k,v])=>`<button data-tab="${k}" ${tab===k?'aria-current="page"':''}>${v}</button>`).join('');
+  view.innerHTML={check:home,live,fuel:fuelTest,history}[tab]();
+}
+function home(){
+  if(busy)return top('','Please wait',esc(busy)+'…',carArt);
+  if(!car)return top('','What is wrong with my car?',msg||'Connect the small plug, press one button, and get the answer in plain words.',carArt)+`<div class="pad">
+    <ol class="steps"><li>Park. Push the adapter into the socket under the dashboard, near the steering wheel.</li><li>Turn the key to ON. The engine can be running, but only outdoors.</li><li>Press the blue button and choose your adapter.</li></ol>
+    <button class="big" data-do="connect">Connect to my car</button><button data-do="demo">Try it with a pretend car</button>${shield}
+    <div class="row"><label>Car name<input id="name" maxlength="40" placeholder="My car" value="${esc(set.name)}"></label><label>Fuel<select id="fuel">${Object.entries(fuels).map(([k,v])=>`<option value="${k}" ${set.fuel===k?'selected':''}>${v}</option>`).join('')}</select></label></div>
+    <p class="mute">Works with most cars that have an OBD2 socket: about 1996 and newer in the USA, 2001 in Europe for petrol and 2004 for diesel. Electric cars mostly do not support it.</p>
+    <details><summary><h3>My adapter is not in the list</h3></summary><div class="in"><p>iPhones need an adapter with Bluetooth LE (also called BLE or 4.0). Many small blue “ELM327 mini” plugs use older Bluetooth, which iPhone apps cannot reach. Those often work with Android phones only.</p><p>On iPhone, open this page in the free Bluefy app. Safari cannot use Bluetooth adapters.</p></div></details></div>`;
+  if(!scan)return top('','Connected','Your car is answering. '+(msg||'Press the button to look for problems.'),carArt)+`<div class="pad"><button class="big" data-do="scan">Check my car now</button>${shield}<button data-do="off">Disconnect</button></div>`;
+  return result(scan,true);
+}
+function result(s,now){
+  const all=[...s.codes,...s.pending],x=all.map(c=>({...CODES.explain(c,s.fuel),soon:s.pending.includes(c)})).sort((a,b)=>b.level-a.level);
+  const hot=s.temp>112,lowV=s.volts!=null&&(s.rpm>0?s.volts<13:s.volts<11.9),lvl=hot?3:Math.max(0,...x.map(c=>c.level),lowV?2:0,s.incomplete?2:0);
+  const n=x.length,h=hot?'Stop: the engine is too hot':n?`${n} problem${n>1?'s':''} found`:s.incomplete?'The check is not complete':lowV?'Battery voltage is low':'No fault codes found';
+  const p=hot?'Turn the engine off and let it cool. Do not open the coolant cap while it is hot.':n?'<b>Start here:</b> '+esc(CODES.advice(all,s.fuel)):s.incomplete?'The car did not send its fault list, so a problem may still be there. Try again.':lowV?'Test the battery and charging before anything else.':'The car has not saved a problem. If it still drives badly, scan again right after it happens.';
+  const f=s.frame;
+  return top(lvl===3?'red':lvl===2?'amber':lvl===1?'':'good',h,p)+`<div class="pad">
+    ${all.some(c=>/^P03(0\d|1[0-2])$/.test(c))?`<div class="box"><h3>If the engine light flashes</h3><p>Slow down and stop when it is safe. Driving on can ruin the catalytic converter.</p></div>`:''}
+    ${s.incomplete&&n?'<div class="box"><p>The list may be incomplete. Scan again to be sure.</p></div>':''}
+    ${n?`<div>${x.map((c,i)=>`<details ${i?'':'open'}><summary>${tag(c.level,levels[c.level])}<h3>${esc(c.title)}</h3><span class="mute">Code ${c.code}${c.soon?', early warning: seen but not confirmed yet':''}</span></summary><div class="in"><p>${esc(c.means)}</p><h3>What to check, in this order</h3>${list(c.checks)}${c.lpg?`<div class="box"><h3>Because your car has LPG</h3><p>${esc(c.lpg)}</p></div>`:''}</div></details>`).join('')}</div><p class="mute">A code shows where to look. It does not prove that a part is broken, so test before you buy.</p>`:''}
+    <div class="live">${row('Engine light',s.light?'On':'Off')}${s.temp!=null?row('Engine temperature',Math.round(s.temp)+' °C'):''}${s.volts!=null?row('Battery',s.volts.toFixed(1)+' V'):''}</div>
+    ${f?`<div class="box"><h3>When ${f.code} happened</h3><p>${[f.temp!=null&&`engine at ${Math.round(f.temp)} °C`,f.rpm!=null&&`${Math.round(f.rpm)} turns per minute`,f.speed!=null&&(f.speed?`driving ${f.speed} km/h`:'standing still')].filter(Boolean).join(', ')}</p></div>`:''}
+    ${s.pendingKnown===false?'<p class="mute">Early warnings could not be read on this car.</p>':''}
+    <button data-do="copy">Copy report for my mechanic</button>
+    ${now?`<button class="big" data-do="scan">Check again</button><button data-do="off">Disconnect</button>${shield}`:'<button data-tab="history">Back to history</button>'}</div>`;
+}
+const row=(a,b)=>`<div><span>${a}</span><b>${b}</b></div>`;
+const need=t=>top('',t,'Connect to your car first.')+`<div class="pad"><button class="big" data-tab="check">Go to Connect</button></div>`;
+const LIVE=[
+  ['rpm','Engine speed',v=>Math.round(v)+' rpm',v=>v===0?[1,'Engine off']:null],
+  ['temp','Engine temperature',v=>Math.round(v)+' °C',v=>v>112?[3,'Too hot']:v<70?[1,'Warming up']:[0,'Normal']],
+  ['volts','Battery',v=>v.toFixed(1)+' V',(v,r)=>r>0?(v<13?[2,'Low']:v>15.2?[3,'Too high']:[0,'Normal']):(v<11.9?[2,'Low']:[0,'Normal'])],
+  ['b1','Fuel correction, side 1',v=>(v>0?'+':'')+v.toFixed(0)+' %',v=>Math.abs(v)<10?[0,'Normal']:v>0?[2,'Needs more fuel']:[2,'Has too much fuel']],
+  ['b2','Fuel correction, side 2',v=>(v>0?'+':'')+v.toFixed(0)+' %',v=>Math.abs(v)<10?[0,'Normal']:v>0?[2,'Needs more fuel']:[2,'Has too much fuel']],
+  ['map','Intake pressure',v=>Math.round(v)+' kPa',()=>null],['maf','Air flow',v=>v.toFixed(1)+' g/s',()=>null]];
+function live(){
+  if(!car)return need('Live readings');
+  return top('','Live readings','See what the engine is doing now. Do not look at this while you drive.')+`<div class="pad"><div class="live">${LIVE.map(([k,n])=>`<div id="l-${k}" hidden><span>${n}</span><b></b><span></span><span></span></div>`).join('')}</div><p class="mute" id="lmsg">Reading…</p></div>`;
+}
+const sum=(a,b)=>a==null||b==null?null:a+b;
+async function reading(k){return k==='volts'?car.volts():k==='b1'?sum(await car.get('st1'),await car.get('lt1')):k==='b2'?sum(await car.get('st2'),await car.get('lt2')):car.get(k)}
+async function liveLoop(){
+  const me=++run;let rpm=0,fails=0;
+  while(me===run&&tab==='live'&&car){
+    for(const[k,,fmt,judge]of LIVE){
+      let v=null;try{v=await reading(k);fails=0}catch(e){fails++}
+      if(me!==run)return;
+      const el=$('#l-'+k);if(!el)return;
+      if(fails>3){$('#lmsg').textContent='The car stopped answering. Check the key and the adapter.';await wait(1500)}
+      else if(v!=null){if(k==='rpm')rpm=v;el.hidden=false;el.children[1].textContent=fmt(v);const j=judge(v,rpm);el.children[3].className=j?'tag t'+j[0]:'';el.children[3].textContent=j?j[1]:'';$('#lmsg').textContent='Updating all the time. “Normal” is a general guide, not your maker’s exact limit.'}
+    }
+    await wait(60);
+  }
+}
+function fuelTest(){
+  if(!car)return need('Petrol or LPG?');
+  const both=fuel.petrol&&fuel.lpg,r=both&&OBD.compare(fuel.petrol,fuel.lpg);
+  const bars=k=>{const f=fuel[k],v=[f.b1,f.b2].filter(x=>x!=null).reduce((a,b)=>Math.abs(b)>Math.abs(a)?b:a,0);return`<div class="cmp"><span>${k==='lpg'?'LPG':'Petrol'}</span><span class="bar"><i style="width:${Math.min(100,Math.abs(v)*4)}%;background:${Math.abs(v)>=10?'#d3322b':'#11713f'}"></i></span><span>${v>0?'+':''}${v.toFixed(0)} %</span></div>`};
+  const btn=(k,t)=>`<button class="${!fuel[k]&&(k==='petrol'||fuel.petrol)?'big':''}" data-fuel="${k}">${fuel[k]?'✓ '+t+' done. Do it again':t}</button>`;
+  return top(r?(r.who==='none'?'good':'amber'):'',r?r.title:'Is it the LPG or the engine?',r?r.text:'This test compares how the engine runs on each fuel. It takes about 5 minutes.')+`<div class="pad" id="fbox">
+    ${r?`<h2>What to check, in this order</h2>${list(r.todo)}<div class="box"><h3>Fuel correction the engine needed</h3>${bars('petrol')}${bars('lpg')}<p class="mute">Under 10 % is usually fine.</p></div>${Math.max(fuel.petrol.sd,fuel.lpg.sd)>60?`<p>The engine speed was also unsteady on ${fuel.petrol.sd>60?(fuel.lpg.sd>60?'both fuels':'petrol'):'LPG'}.</p>`:''}`:`<ol class="steps"><li>Park outdoors, never in a garage. Put it in Park with the brake on.</li><li>Let the engine get fully warm. Turn off the air conditioning.</li><li>Run on petrol for 2 minutes, then press the first button.</li><li>Switch to LPG, wait 2 minutes, then press the second button.</li></ol>`}
+    ${btn('petrol','Test on petrol')}${btn('lpg','Test on LPG')}<p class="mute">This is a strong clue, not proof. If you smell gas, stop, turn the engine off and get help.</p></div>`;
+}
+async function measure(k){
+  const me=++run,secs=demo?4:40;if(demo)link.state.fuel=k;
+  $('#fbox').innerHTML=`<h2>Testing on ${k==='lpg'?'LPG':'petrol'}</h2><p>Leave the car alone. Do not touch the pedal.</p><div class="bar"><i id="pb"></i></div><button data-tab="fuel">Stop</button>`;
+  const b1=[],b2=[],rp=[];let why='';
+  try{
+    const temp=await car.get('temp');
+    if(!(await car.get('rpm')>0))why='Start the engine, then try again.';
+    else if(temp!=null&&temp<70)why='The engine is still cold. Let it warm up, then try again.';
+    const t0=Date.now();
+    while(!why&&Date.now()-t0<secs*1000){
+      if(me!==run)return;
+      const rpm=await car.get('rpm'),sp=await car.get('speed');
+      if(sp>0||rpm>1300){why='The car moved or the pedal was pressed. Try again without touching it.';break}
+      if(rpm===0){why='The engine stopped during the test. Start it and try again.';break}
+      if(rpm!=null)rp.push(rpm);
+      if(await car.closedLoop()!==false){const x=await reading('b1'),y=await reading('b2');if(x!=null)b1.push(x);if(y!=null)b2.push(y)}
+      const pb=$('#pb');if(pb)pb.style.width=Math.min(100,(Date.now()-t0)/secs/10)+'%';
+    }
+  }catch(e){why='The car stopped answering. Check the key and the adapter, then try again.'}
+  if(me!==run)return;
+  const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
+  if(!why&&b1.length<4)why='The car did not give enough readings. The engine may not be warm, or this car may not support the test.';
+  if(!why){const m=avg(rp);fuel[k]={b1:avg(b1),b2:avg(b2),sd:Math.sqrt(avg(rp.map(x=>(x-m)**2)))}}
+  draw();if(why)$('#fbox').insertAdjacentHTML('afterbegin',`<div class="box" role="alert"><h3>Test not finished</h3><p>${why}</p></div>`);
+  scrollTo(0,0);
+}
+function history(){
+  return top('','Past checks',hist.length?'Tap one to open it again.':'Your checks are saved here, on this phone only.')+`<div class="pad">${hist.map((s,i)=>`<button data-hist="${i}" style="text-align:left"><b>${esc(s.name||'My car')}</b><br>${when(s.t)}<br><span class="mute">${s.codes.length+s.pending.length?[...s.codes,...s.pending].join(', '):s.incomplete?'Check not complete':'No fault codes'}</span></button>`).join('')||'<button class="big" data-tab="check">Check my car</button>'}${hist.length?'<button data-do="wipe">Delete all my checks</button>':''}<p class="mute">Only this browser on this phone has your checks. Anyone who uses your unlocked phone could open them.</p></div>`;
+}
+let shown=null;
+function report(s){return[`Car check: ${s.name||'My car'} (${fuels[s.fuel]})`,s.demo?'DEMO, NOT A REAL CAR':'',when(s.t),`Engine light: ${s.light?'on':'off'}`,s.incomplete?'WARNING: the fault list may be incomplete':'',`Saved codes: ${s.codes.join(', ')||'none'}`,`Early warnings: ${s.pendingKnown===false?'could not be read':s.pending.join(', ')||'none'}`,...[...s.codes,...s.pending].map(c=>c+': '+CODES.explain(c,s.fuel).title),s.temp!=null?`Temperature: ${Math.round(s.temp)} °C`:'',s.volts!=null?`Battery: ${s.volts} V`:'',s.frame?`When ${s.frame.code} was saved: ${s.frame.temp??'?'} °C, ${s.frame.rpm??'?'} rpm, ${s.frame.speed??'?'} km/h`:''].filter(Boolean).join('\n')}
+function off(m=''){run++;const l=link;car=link=scan=null;demo=false;fuel={};busy='';msg=m;try{l?.close()}catch(e){}tab='check';draw()}
+async function connect(pretend){
+  msg='';
+  if(!pretend&&!navigator.bluetooth){msg='This browser cannot use Bluetooth. On iPhone, open this page in the free Bluefy app. On Android, use Chrome.';draw();scrollTo(0,0);return}
+  let l;
+  try{
+    demo=pretend;
+    if(pretend)l=OBD.pretend({fuel:'petrol',trims:{petrol:[4,3],lpg:[19,17]}});
+    else{const pick=OBD.bluetooth(()=>{if(link===l||busy)off('The adapter disconnected. Connect again when you are ready.')});busy='Connecting to the adapter';draw();l=await pick}
+    link=l;busy='Waiting for the car to answer. This can take a minute';draw();scrollTo(0,0);
+    const c=new OBD.Car(l);await c.start();if(link!==l)return;car=c;busy='';draw();
+  }catch(e){
+    if(l&&link!==l)return;
+    off(e.message==='car'?'The adapter works, but the car did not answer. Turn the key to ON and try again. If it keeps failing, the adapter may not speak your car’s language.':e.name==='SecurityError'?'This preview page is not allowed to use Bluetooth. Use the pretend car here.':e.name==='NotFoundError'?'No adapter was chosen. If yours was not in the list, see the help at the bottom.':'Could not talk to the adapter. Unplug it, plug it in again and retry. It may also be a type this phone cannot use.');
+    scrollTo(0,0);
+  }
+}
+async function check(){
+  const c=car;msg='';busy='Checking your car';draw();scrollTo(0,0);
+  try{
+    const s=await c.scan(t=>{busy=t;draw()});if(car!==c)return;
+    scan={...s,t:Date.now(),name:demo?'Pretend car':set.name,fuel:set.fuel,demo};shown=scan;
+    if(!demo){hist=[scan,...hist].slice(0,50);save('hist',hist)}
+  }catch(e){if(car!==c)return;scan=null;msg='But the check failed. Make sure the key is ON, then try again.'}
+  busy='';draw();
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.tab){run++;tab=d.tab;shown=scan;draw();scrollTo(0,0);if(tab==='live'&&car)liveLoop()}
+  else if(d.fuel)measure(d.fuel);
+  else if(d.hist){shown=hist[d.hist];view.innerHTML=result(shown,false);scrollTo(0,0)}
+  else if(d.do==='connect')connect(false);
+  else if(d.do==='demo')connect(true);
+  else if(d.do==='scan')check();
+  else if(d.do==='off')off();
+  else if(d.do==='wipe'){if(b.dataset.sure){hist=[];save('hist',hist);draw()}else{b.dataset.sure=1;b.textContent='Tap again to delete them all'}}
+  else if(d.do==='copy'){try{await navigator.clipboard.writeText(report(shown));b.textContent='Copied. Paste it in a message'}catch(x){const t=document.createElement('pre');t.style.whiteSpace='pre-wrap';t.textContent=report(shown);b.replaceWith(t)}}
+});
+view.addEventListener('input',e=>{if(e.target.id==='name'){set.name=e.target.value.trim();save('set',set)}});
+view.addEventListener('change',e=>{if(e.target.id==='fuel'){set.fuel=e.target.value;save('set',set);const y=scrollY;draw();scrollTo(0,y);$('#fuel').focus()}});
+draw();
+}</script></body></html>
